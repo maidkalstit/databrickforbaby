@@ -1,0 +1,6 @@
+# Local environment files and Databricks credentials
+.env
+.env.*
+!.env.example
+.databrickscfg
+/secret
