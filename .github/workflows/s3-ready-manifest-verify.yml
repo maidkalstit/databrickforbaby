@@ -1,0 +1,197 @@
+name: Publish Daily Papers ready manifest
+
+on:
+  workflow_dispatch:
+    inputs:
+      role_arn:
+        description: Terraform output github_actions_role_arn
+        required: true
+        type: string
+      bucket:
+        description: Terraform output raw_bucket_name
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Sign in to AWS with OIDC
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          aws-region: ap-southeast-2
+          role-to-assume: ${{ inputs.role_arn }}
+
+      - name: Verify raw and publish manifest
+        shell: bash
+        env:
+          RAW_BUCKET: ${{ inputs.bucket }}
+          AWS_PAGER: ""
+        run: |
+          set -euo pipefail
+          aws --version
+          python3 - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          from tempfile import TemporaryDirectory
+
+          BASE = {
+              "schema_version": 1,
+              "observation_date": "2026-12-01",
+              "observation_slot": "06:00",
+              "cutoff_at": "2026-11-30T23:00:00Z",
+              "sources": {
+                  "metadata": {
+                      "repo": "hysts-bot-data/daily-papers",
+                      "source_sha": "2dcee734bd29c677628546ae254c5f8d05b2dfa5",
+                      "source_revision_at": "2026-11-30T22:50:27Z",
+                      "object_key": "raw/snapshots/sha256/a20ca0dbf7b2e9f261b38c3521484e1623a8a35798228f42b243bc5ba0b2c68a/data.json",
+                      "bytes": 41678840,
+                      "sha256": "a20ca0dbf7b2e9f261b38c3521484e1623a8a35798228f42b243bc5ba0b2c68a"
+                  },
+                  "stats": {
+                      "repo": "hysts-bot-data/daily-papers-stats",
+                      "source_sha": "cb726de0bbe93f16ad6c18648274ff799e9a238b",
+                      "source_revision_at": "2026-11-30T22:50:32Z",
+                      "object_key": "raw/snapshots/sha256/3ffaf667d262440033fc05877365a20de74061713c9a8762a909e636c6cb7fa4/data.json",
+                      "bytes": 1646633,
+                      "sha256": "3ffaf667d262440033fc05877365a20de74061713c9a8762a909e636c6cb7fa4"
+                  }
+              }
+          }
+
+
+          def aws(bucket, action, key, *args):
+              return subprocess.run(
+                  ["aws", "s3api", action, "--bucket", bucket, "--key", key,
+                   "--output", "json", "--cli-error-format", "json", *map(str, args)],
+                  capture_output=True, text=True, timeout=120,
+              )
+
+
+          def download(bucket, key, target):
+              result = aws(bucket, "get-object", key, target)
+              if result.returncode:
+                  raise RuntimeError(f"GET {key}: {result.stderr.strip()}")
+              return json.loads(result.stdout)
+
+
+          def utc_time(value):
+              parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+              if parsed.utcoffset() != timedelta(0):
+                  raise ValueError(f"Expected a UTC timestamp: {value}")
+              return parsed.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+          def now():
+              return utc_time(datetime.now(timezone.utc).isoformat())
+
+
+          def validate_publication(audit, source_names):
+              utc_time(audit["manifest_built_at"])
+              if not re.fullmatch(r"[0-9a-f]{40}", audit["code_sha"]):
+                  raise ValueError("Invalid code SHA")
+              for field in ("run_id", "attempt"):
+                  if not re.fullmatch(r"[1-9][0-9]*", audit[field]):
+                      raise ValueError(f"Invalid publication {field}")
+              if set(audit["source_checks"]) != set(source_names):
+                  raise ValueError("Missing or unexpected source checks")
+              for check in audit["source_checks"].values():
+                  utc_time(check["checked_at"])
+                  utc_time(check["raw_last_modified_at"])
+
+
+          def verify_raw(bucket, source, target):
+              meta = download(bucket, source["object_key"], target)
+              with target.open("rb") as raw:
+                  digest = hashlib.file_digest(raw, "sha256").hexdigest()
+              if target.stat().st_size != source["bytes"] or digest != source["sha256"]:
+                  raise ValueError(f"Raw bytes/checksum mismatch: {source['object_key']}")
+              return {
+                  "checked_at": now(),
+                  "raw_last_modified_at": utc_time(meta["LastModified"]),
+              }
+
+
+          def encode(value):
+              return json.dumps(value, sort_keys=True, indent=2).encode("utf-8") + b"\n"
+
+
+          def publish(bucket):
+              date = BASE["observation_date"]
+              slot = BASE["observation_slot"]
+              sources = BASE["sources"]
+              key = f"ready/{date}/{slot.replace(':', '-')}/manifest.json"
+              manifest_id = "/".join((date, slot, sources["metadata"]["source_sha"],
+                                      sources["stats"]["source_sha"]))
+              core = {**BASE, "bucket": bucket, "manifest_id": manifest_id}
+
+              with TemporaryDirectory() as directory:
+                  work = Path(directory)
+                  checks = {}
+                  for name, source in sources.items():
+                      checks[name] = verify_raw(bucket, source, work / f"{name}.json")
+                      print(f"{name}: verified {source['bytes']} bytes, SHA-256 {source['sha256']}")
+
+                  publication = {
+                      "manifest_built_at": now(),
+                      "code_sha": os.environ["GITHUB_SHA"],
+                      "run_id": os.environ["GITHUB_RUN_ID"],
+                      "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+                      "source_checks": checks,
+                  }
+                  validate_publication(publication, sources)
+                  candidate = work / "candidate.json"
+                  payload = encode({**core, "publication": publication})
+                  candidate.write_bytes(payload)
+
+                  result = aws(bucket, "put-object", key, "--body", candidate,
+                               "--content-type", "application/json", "--if-none-match", "*")
+                  status = "created"
+                  if result.returncode:
+                      try:
+                          error = json.loads(result.stderr)
+                      except json.JSONDecodeError as exc:
+                          raise RuntimeError(f"PUT {key}: {result.stderr.strip()}") from exc
+                      if error.get("Code") != "PreconditionFailed":
+                          raise RuntimeError(f"PUT {key}: {result.stderr.strip()}")
+                      status = "reused"
+
+                  saved = work / "saved.json"
+                  download(bucket, key, saved)
+                  saved_bytes = saved.read_bytes()
+                  saved_document = json.loads(saved_bytes)
+                  saved_publication = saved_document.pop("publication")
+                  validate_publication(saved_publication, sources)
+                  if encode(saved_document) != encode(core):
+                      raise ValueError(f"Manifest conflict at {key}")
+                  if status == "created" and saved_bytes != payload:
+                      raise ValueError(f"Manifest bytes changed after PUT: {key}")
+
+              return status, key, hashlib.sha256(saved_bytes).hexdigest(), saved_publication
+
+
+          if __name__ == "__main__":
+              bucket = os.environ["RAW_BUCKET"]
+              status, key, sha256, publication = publish(bucket)
+              summary = (
+                  f"Manifest: {status}\n\n"
+                  f"Key: `s3://{bucket}/{key}`\n\n"
+                  f"Manifest SHA-256: `{sha256}`\n\n"
+                  f"Verified raw objects: 2\n\n"
+                  f"Original run/attempt: {publication['run_id']}/{publication['attempt']}\n"
+              )
+              print(summary)
+              with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
+                  out.write(summary)
+          PY
+```
