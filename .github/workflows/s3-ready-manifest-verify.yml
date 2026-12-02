@@ -194,4 +194,3 @@ jobs:
               with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
                   out.write(summary)
           PY
-```
