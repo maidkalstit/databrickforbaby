@@ -57,6 +57,29 @@ jobs:
           from threading import Barrier
 
           BASES = {
+              "06:00":{
+              "schema_version": 1,
+              "observation_date": "2026-12-02",
+              "observation_slot": "06:00",
+              "cutoff_at": "2026-12-01T23:00:00Z",
+              "sources": {
+                  "metadata": {
+                      "repo": "hysts-bot-data/daily-papers",
+                      "source_sha": "02edaf8a4a221ea92c2186498e16821237559167",
+                      "source_revision_at": "2026-12-01T21:50:27Z",
+                      "bytes": 41899490,
+                      "sha256": "e7a6c3703c5b2062bc58876bd00c3a42cf9fcff5b2c50bbbd2358758c983f56a",
+                      "object_key": "raw/snapshots/sha256/e7a6c3703c5b2062bc58876bd00c3a42cf9fcff5b2c50bbbd2358758c983f56a/data.json"
+                  },
+                  "stats": {
+                      "repo": "hysts-bot-data/daily-papers-stats",
+                      "source_sha": "1daacb707b41a8b048c75a0f810a37ae25343190",
+                      "source_revision_at": "2026-12-01T22:50:36Z",
+                      "bytes": 1654422,
+                      "sha256": "78ce7e7c88853e9a92195b88253ac937f0e384f2e26b3f830c684837684a7c78",
+                      "object_key": "raw/snapshots/sha256/78ce7e7c88853e9a92195b88253ac937f0e384f2e26b3f830c684837684a7c78/data.json"
+                  }
+              }  
               "12:00": {
                   "schema_version": 1,
                   "observation_date": "2026-12-01",
@@ -264,7 +287,8 @@ jobs:
               checks = {"metadata": metadata, "stats": stats}
 
               if mode != "race":
-                  return [("recovery", publish(bucket, base, checks, "recovery"))]
+                  writer = "backfill" if mode == "backfill-1202" else "recovery"
+                  return [(writer, publish(bucket, base, checks, writer))]
 
               barrier = Barrier(2)
               with ThreadPoolExecutor(max_workers=2) as pool:
