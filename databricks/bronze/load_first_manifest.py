@@ -8,8 +8,8 @@ import re
 from pyspark.sql import functions as F
 
 ROOT = Path("/Volumes/workspace/daily_papers_dev/daily_papers_landing")
-MANIFEST_KEY = "ready/2026-12-01/06-00/manifest.json"
-MANIFEST_SHA = "19d6afd4a91b35345cd75ba3e2576312db2af80aaa5d8527dff13f3f40f33f48"
+MANIFEST_KEY = "ready/2026-12-02/06-00/manifest.json"
+MANIFEST_SHA = "16393e2cb3f8683e101c11be29f1394bb79a3d841f047e288e41e44dfe6e227f"
 TABLE = "workspace.daily_papers_dev.daily_papers_bronze"
 
 def array_payloads(text):
