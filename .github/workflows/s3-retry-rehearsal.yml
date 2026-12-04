@@ -79,6 +79,7 @@ jobs:
                       "sha256": "78ce7e7c88853e9a92195b88253ac937f0e384f2e26b3f830c684837684a7c78",
                       "object_key": "raw/snapshots/sha256/78ce7e7c88853e9a92195b88253ac937f0e384f2e26b3f830c684837684a7c78/data.json"
                   }
+                  }
               }  
               "12:00": {
                   "schema_version": 1,
