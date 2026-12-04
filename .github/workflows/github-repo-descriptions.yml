@@ -1,0 +1,193 @@
+name: Fetch Daily Papers GitHub descriptions
+
+on:
+  workflow_dispatch:
+    inputs:
+      warehouse_id:
+        description: Serverless Starter Warehouse ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-papers-github-descriptions-dev
+  cancel-in-progress: false
+
+jobs:
+  fetch-descriptions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Fetch metadata and populate the Delta lookup
+        env:
+          DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          DATABRICKS_WAREHOUSE_ID: ${{ inputs.warehouse_id }}
+          GH_METADATA_TOKEN: ${{ secrets.GH_REPO_METADATA_TOKEN || github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import time
+          from collections import Counter
+          from urllib.error import HTTPError
+          from urllib.parse import urlsplit
+          from urllib.request import Request, urlopen
+
+          PENDING_REPOS_SQL = """
+          WITH ranked AS (
+            SELECT NULLIF(LOWER(REGEXP_EXTRACT(
+                     p.github_url, '^https://github[.]com/([^/?#]+/[^/?#]+)', 1
+                   )), '') AS repo_key
+            FROM workspace.daily_papers_dev.gold_active_build AS a
+            JOIN workspace.daily_papers_dev.gold_builds AS b ON b.build_id = a.build_id
+            JOIN workspace.daily_papers_dev.gold_upvote_ranking AS r ON r.build_id = b.build_id
+            JOIN workspace.daily_papers_dev.papers AS p
+              ON p.metadata_source_sha = b.metadata_source_sha AND p.arxiv_id = r.arxiv_id
+            WHERE a.feed = 'daily_papers' AND b.status = 'validated'
+              AND r.upvote_rank BETWEEN 1 AND 10
+          )
+          SELECT DISTINCT r.repo_key
+          FROM ranked AS r
+          LEFT ANTI JOIN workspace.daily_papers_dev.github_repo_metadata AS m
+            ON m.repo_key = r.repo_key
+          WHERE r.repo_key IS NOT NULL
+          ORDER BY r.repo_key
+          """
+
+          MERGE_SQL = """
+          MERGE INTO workspace.daily_papers_dev.github_repo_metadata AS target
+          USING (
+            SELECT item.repo_key, item.github_description, item.lookup_status
+            FROM EXPLODE(FROM_JSON(
+              :lookups,
+              'ARRAY<STRUCT<repo_key: STRING, github_description: STRING, lookup_status: STRING>>'
+            )) AS expanded(item)
+          ) AS incoming
+          ON incoming.repo_key = target.repo_key
+          WHEN NOT MATCHED THEN INSERT (
+            repo_key, github_description, lookup_status, fetched_at
+          ) VALUES (
+            incoming.repo_key, incoming.github_description, incoming.lookup_status, CURRENT_TIMESTAMP()
+          )
+          """
+
+
+          def request_json(url, token, payload=None):
+              headers = {
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/json",
+                  "User-Agent": "daily-papers-repo-metadata",
+              }
+              body = None
+              if payload is not None:
+                  headers["Content-Type"] = "application/json"
+                  body = json.dumps(payload).encode("utf-8")
+              if url.startswith("https://api.github.com/"):
+                  headers["Accept"] = "application/vnd.github+json"
+                  headers["X-GitHub-Api-Version"] = "2026-03-10"
+              with urlopen(Request(url, data=body, headers=headers), timeout=45) as response:
+                  return json.load(response)
+
+
+          def execute_sql(host, token, warehouse_id, sql, parameters=None):
+              endpoint = f"{host}/api/2.0/sql/statements"
+              body = {
+                  "warehouse_id": warehouse_id,
+                  "statement": sql,
+                  "wait_timeout": "20s",
+                  "on_wait_timeout": "CONTINUE",
+                  "format": "JSON_ARRAY",
+                  "disposition": "INLINE",
+              }
+              if parameters:
+                  body["parameters"] = parameters
+
+              answer = request_json(endpoint, token, body)
+              statement_id = answer["statement_id"]
+              deadline = time.monotonic() + 180
+              while answer["status"]["state"] in {"PENDING", "RUNNING"}:
+                  if time.monotonic() >= deadline:
+                      raise TimeoutError(f"Databricks still running statement {statement_id}")
+                  time.sleep(3)
+                  answer = request_json(f"{endpoint}/{statement_id}", token)
+
+              status = answer["status"]
+              if status["state"] != "SUCCEEDED":
+                  error = status.get("error", {})
+                  raise RuntimeError(
+                      f"Databricks statement {statement_id}: {status['state']} "
+                      f"{error.get('error_code', '')} {error.get('message', '')}"
+                  )
+              if answer.get("manifest", {}).get("truncated"):
+                  raise RuntimeError(f"Databricks truncated statement {statement_id}")
+
+              result = answer.get("result") or {}
+              rows = list(result.get("data_array") or [])
+              while result.get("next_chunk_index") is not None:
+                  index = result["next_chunk_index"]
+                  result = request_json(f"{endpoint}/{statement_id}/result/chunks/{index}", token)
+                  rows.extend(result.get("data_array") or [])
+              print(f"Databricks statement {statement_id}: SUCCEEDED", flush=True)
+              return rows
+
+
+          def lookup_repo(repo_key, token):
+              if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo_key):
+                  raise ValueError(f"Unsupported GitHub repo key: {repo_key!r}")
+
+              api_repo = repo_key.removesuffix(".git")
+              try:
+                  data = request_json(f"https://api.github.com/repos/{api_repo}", token)
+              except HTTPError as exc:
+                  if exc.code != 404:
+                      raise RuntimeError(f"GitHub lookup for {repo_key}: HTTP {exc.code}") from None
+                  data = None
+
+              if data is None or data.get("private") is not False:
+                  return dict(repo_key=repo_key, github_description=None, lookup_status="unavailable")
+
+              description = data.get("description")
+              if description is not None and not isinstance(description, str):
+                  raise ValueError(f"Unexpected GitHub description type for {repo_key}")
+              if not description or not description.strip():
+                  return dict(repo_key=repo_key, github_description=None, lookup_status="no_description")
+              return dict(repo_key=repo_key, github_description=description, lookup_status="ok")
+
+
+          def main():
+              host = os.environ["DATABRICKS_HOST"].strip().rstrip("/")
+              databricks_token = os.environ["DATABRICKS_TOKEN"].strip()
+              warehouse_id = os.environ["DATABRICKS_WAREHOUSE_ID"].strip()
+              github_token = os.environ["GH_METADATA_TOKEN"].strip()
+              origin = urlsplit(host)
+              if (origin.scheme != "https" or not origin.hostname or origin.path
+                      or origin.username or origin.query or origin.fragment
+                      or not databricks_token or not github_token or not warehouse_id):
+                  raise ValueError("Check the workspace host, warehouse ID and Actions credentials.")
+
+              pending = execute_sql(host, databricks_token, warehouse_id, PENDING_REPOS_SQL)
+              print(f"Repositories to look up: {len(pending)}", flush=True)
+              if not pending:
+                  return
+
+              lookups = [lookup_repo(repo_key, github_token) for (repo_key,) in pending]
+              counts = Counter(row["lookup_status"] for row in lookups)
+              if counts["unavailable"] == len(lookups):
+                  raise RuntimeError("No public repository was reachable with the configured GitHub token.")
+
+              execute_sql(host, databricks_token, warehouse_id, MERGE_SQL, [{
+                  "name": "lookups",
+                  "type": "STRING",
+                  "value": json.dumps(lookups, ensure_ascii=False),
+              }])
+              print(f"Lookup results: {dict(sorted(counts.items()))}", flush=True)
+
+
+          if __name__ == "__main__":
+              main()
+          PY
