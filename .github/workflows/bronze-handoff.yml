@@ -50,8 +50,8 @@ jobs:
               raise ValueError('Check Databricks host and token in GitHub Actions')
 
           root = '/Volumes/workspace/daily_papers_dev/daily_papers_landing'
-          manifest_key = 'ready/2026-12-01/06-00/manifest.json'
-          manifest_sha = '19d6afd4a91b35345cd75ba3e2576312db2af80aaa5d8527dff13f3f40f33f48'
+          manifest_key = 'ready/2026-12-02/06-00/manifest.json'
+          manifest_sha = '16393e2cb3f8683e101c11be29f1394bb79a3d841f047e288e41e44dfe6e227f'
 
           def download(key, target):
               subprocess.run([
