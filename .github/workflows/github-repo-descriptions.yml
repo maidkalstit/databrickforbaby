@@ -23,7 +23,7 @@ jobs:
       - name: Fetch metadata and populate the Delta lookup
         env:
           DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
-          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_SQL_TOKEN }}
           DATABRICKS_WAREHOUSE_ID: ${{ inputs.warehouse_id }}
           GH_METADATA_TOKEN: ${{ secrets.GH_REPO_METADATA_TOKEN || github.token }}
         shell: bash
