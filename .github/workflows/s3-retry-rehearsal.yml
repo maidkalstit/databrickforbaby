@@ -11,6 +11,7 @@ on:
           - fault-stats
           - recover
           - race
+          - backfill-1202
       role_arn:
         description: Terraform output github_actions_role_arn
         required: true
@@ -79,7 +80,8 @@ jobs:
                       "sha256": "78ce7e7c88853e9a92195b88253ac937f0e384f2e26b3f830c684837684a7c78",
                       "object_key": "raw/snapshots/sha256/78ce7e7c88853e9a92195b88253ac937f0e384f2e26b3f830c684837684a7c78/data.json"
                   }
-              }  
+                  }
+              },
               "12:00": {
                   "schema_version": 1,
                   "observation_date": "2026-12-01",
@@ -265,7 +267,7 @@ jobs:
                   document = json.loads(saved_bytes)
                   published = document.pop("publication")
                   validate_publication(published, sources)
-                  if published["writer"] not in ("recovery", "writer-a", "writer-b"):
+                  if published["writer"] not in ("recovery", "backfill", "writer-a", "writer-b"):
                       raise ValueError(f"Unexpected original writer at {key}")
                   if encode(document) != encode(core):
                       raise ValueError(f"Manifest conflict at {key}")
@@ -276,7 +278,7 @@ jobs:
 
 
           def rehearse(bucket, mode):
-              slot = {"fault-stats": "12:00", "recover": "12:00", "race": "21:00"}[mode]
+              slot = {"fault-stats": "12:00", "recover": "12:00", "race": "21:00", "backfill-1202": "06:00"}[mode]
               base = BASES[slot]
               with TemporaryDirectory() as directory:
                   work = Path(directory)
