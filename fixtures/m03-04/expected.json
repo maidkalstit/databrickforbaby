@@ -1,0 +1,84 @@
+{
+  "fixture": "daily-papers-m03-04",
+  "attempt_outcomes": {
+    "a-sang": "ready",
+    "a-sang-retry": "reused_manifest",
+    "a-trua": "ready",
+    "a-toi": "ready",
+    "ngay-sau-cung-sha": "ready",
+    "khung-thieu-stats": "missing",
+    "b-sang": "ready",
+    "b-sang-retry": "reused_manifest"
+  },
+  "unique_ready_manifests": 5,
+  "unique_metadata_snapshots": 2,
+  "unique_stats_snapshots": 2,
+  "stats_silver_count_by_attempt": {
+    "a-sang": 4,
+    "a-sang-retry": 4,
+    "a-trua": 4,
+    "a-toi": 4,
+    "ngay-sau-cung-sha": 4,
+    "khung-thieu-stats": 4,
+    "b-sang": 8,
+    "b-sang-retry": 8
+  },
+  "silver_rows": {
+    "metadata_after_a": 3,
+    "stats_after_a": 4,
+    "metadata_after_b": 6,
+    "stats_after_b": 8,
+    "metadata_after_b_retry": 6,
+    "stats_after_b_retry": 8
+  },
+  "metadata_rows": {
+    "metadata-a": {
+      "2305.03048": {"listed_date": "2023-05-05", "has_github": false, "github_url": null},
+      "2305.03043": {"listed_date": "2023-05-05", "has_github": false, "github_url": null},
+      "2305.05432": {"listed_date": "2023-05-06", "has_github": true, "github_url": "https://github.com/google-research-datasets/wit/blob/main/wikiweb2m.md"}
+    },
+    "metadata-b": {
+      "2305.03048": {"listed_date": "2023-05-05", "has_github": true, "github_url": "https://github.com/ZrrSkywalker/Personalize-SAM"},
+      "2305.03043": {"listed_date": "2023-05-05", "has_github": false, "github_url": null},
+      "2305.05432": {"listed_date": "2023-05-06", "has_github": true, "github_url": "https://github.com/google-research-datasets/wit/blob/main/wikiweb2m.md"}
+    }
+  },
+  "stats_rows": {
+    "stats-a": {
+      "2305.03048": {"upvotes": 10, "num_comments": null, "metadata_matched": true},
+      "2305.03043": {"upvotes": 5, "num_comments": null, "metadata_matched": true},
+      "2305.05432": {"upvotes": 7, "num_comments": null, "metadata_matched": true},
+      "2611.03850": {"upvotes": 0, "num_comments": null, "metadata_matched": false}
+    },
+    "stats-b": {
+      "2305.03048": {"upvotes": 13, "num_comments": 0, "metadata_matched": true},
+      "2305.03043": {"upvotes": 5, "num_comments": 0, "metadata_matched": true},
+      "2305.05432": {"upvotes": 8, "num_comments": 1, "metadata_matched": true},
+      "2611.03850": {"upvotes": 0, "num_comments": 2, "metadata_matched": false}
+    }
+  },
+  "stats_reconciliation": {
+    "stats-a": {"raw": 4, "kept": 4, "duplicates": [], "quarantine": []},
+    "stats-b": {
+      "raw": 6,
+      "kept": 4,
+      "duplicates": [{"record_number": 5, "arxiv_id": "2305.03048"}],
+      "quarantine": [{"record_number": 6, "arxiv_id": "2311.00001", "reason": "invalid_upvotes"}]
+    }
+  },
+  "weekly_github": {
+    "week_start": "2023-05-01",
+    "week_end_inclusive": "2023-05-07",
+    "a": {"with_github": 1, "papers": 3},
+    "b": {"with_github": 2, "papers": 3},
+    "changed_weeks": ["2023-05-01"]
+  },
+  "growth_example": {
+    "arxiv_id": "2305.03048",
+    "from_upvotes": 10,
+    "to_upvotes": 13,
+    "delta_upvotes": 3,
+    "elapsed_hours": 72,
+    "eligible_for_24h": false
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "fixture": "daily-papers-m03-04",
+  "synthetic": true,
+  "time_zone": "Asia/Ho_Chi_Minh",
+  "cutoff_slots": ["06:00", "12:00", "21:00"],
+  "revisions": {
+    "metadata-a": {
+      "source": "metadata",
+      "fixture_sha": "1111111111111111111111111111111111111111",
+      "source_revision_at": "2026-11-22T22:48:00Z",
+      "schema_reference_sha": "0fb8c829cce310a7473df2ae5de75c93ddbb01f5",
+      "file": "metadata-a.json"
+    },
+    "metadata-b": {
+      "source": "metadata",
+      "fixture_sha": "2222222222222222222222222222222222222222",
+      "source_revision_at": "2026-11-25T22:48:00Z",
+      "schema_reference_sha": "0fb8c829cce310a7473df2ae5de75c93ddbb01f5",
+      "file": "metadata-b.json"
+    },
+    "stats-a": {
+      "source": "stats",
+      "fixture_sha": "3333333333333333333333333333333333333333",
+      "source_revision_at": "2026-11-22T22:50:00Z",
+      "schema_reference_sha": "163586a83f4acc6ac5d94868d30ece98224f99cd",
+      "file": "stats-a.json"
+    },
+    "stats-b": {
+      "source": "stats",
+      "fixture_sha": "4444444444444444444444444444444444444444",
+      "source_revision_at": "2026-11-25T22:50:00Z",
+      "schema_reference_sha": "0711eaba47ac9af7f1decb4977e72f443fb629b4",
+      "file": "stats-b.json"
+    }
+  },
+  "attempts": [
+    {
+      "id": "a-sang",
+      "observation_date": "2026-11-23",
+      "observation_slot": "06:00",
+      "checked_at": "2026-11-22T23:17:00Z",
+      "metadata": "metadata-a",
+      "stats": "stats-a"
+    },
+    {
+      "id": "a-sang-retry",
+      "observation_date": "2026-11-23",
+      "observation_slot": "06:00",
+      "checked_at": "2026-11-22T23:25:00Z",
+      "metadata": "metadata-a",
+      "stats": "stats-a"
+    },
+    {
+      "id": "a-trua",
+      "observation_date": "2026-11-23",
+      "observation_slot": "12:00",
+      "checked_at": "2026-11-23T05:17:00Z",
+      "metadata": "metadata-a",
+      "stats": "stats-a"
+    },
+    {
+      "id": "a-toi",
+      "observation_date": "2026-11-23",
+      "observation_slot": "21:00",
+      "checked_at": "2026-11-23T14:17:00Z",
+      "metadata": "metadata-a",
+      "stats": "stats-a"
+    },
+    {
+      "id": "ngay-sau-cung-sha",
+      "observation_date": "2026-11-24",
+      "observation_slot": "06:00",
+      "checked_at": "2026-11-23T23:17:00Z",
+      "metadata": "metadata-a",
+      "stats": "stats-a"
+    },
+    {
+      "id": "khung-thieu-stats",
+      "observation_date": "2026-11-25",
+      "observation_slot": "06:00",
+      "checked_at": "2026-11-24T23:17:00Z",
+      "metadata": "metadata-a",
+      "stats": null,
+      "failure": "stats_history_unavailable"
+    },
+    {
+      "id": "b-sang",
+      "observation_date": "2026-11-26",
+      "observation_slot": "06:00",
+      "checked_at": "2026-11-25T23:17:00Z",
+      "metadata": "metadata-b",
+      "stats": "stats-b"
+    },
+    {
+      "id": "b-sang-retry",
+      "observation_date": "2026-11-26",
+      "observation_slot": "06:00",
+      "checked_at": "2026-11-25T23:25:00Z",
+      "metadata": "metadata-b",
+      "stats": "stats-b"
+    }
+  ]
+}
