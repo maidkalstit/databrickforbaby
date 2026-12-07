@@ -1,0 +1,20 @@
+[
+  {
+    "arxiv_id": "2305.03048",
+    "date": "2023-05-05",
+    "title": "Personalize Segment Anything Model with One Shot",
+    "github": ""
+  },
+  {
+    "arxiv_id": "2305.03043",
+    "date": "2023-05-05",
+    "title": "Single-Shot Implicit Morphable Faces with Consistent Texture Parameterization",
+    "github": ""
+  },
+  {
+    "arxiv_id": "2305.05432",
+    "date": "2023-05-06",
+    "title": "WikiWeb2M: A Page-Level Multimodal Wikipedia Dataset",
+    "github": "https://github.com/google-research-datasets/wit/blob/main/wikiweb2m.md"
+  }
+]
