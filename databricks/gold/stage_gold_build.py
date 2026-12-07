@@ -215,3 +215,5 @@ print(f"Upvote: rows={ranking_counts.rows}, elapsed_us={elapsed_us}")
 ranking.where(F.col("upvote_rank").isNotNull()).orderBy("upvote_rank", "arxiv_id").select(
     "arxiv_id", "delta_upvotes", "upvote_rank", "status"
 ).show(10, truncate=False)
+
+dbutils.jobs.taskValues.set(key="build_id", value=build_id)
