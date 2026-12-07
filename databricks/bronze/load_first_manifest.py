@@ -8,9 +8,23 @@ import re
 from pyspark.sql import functions as F
 
 ROOT = Path("/Volumes/workspace/daily_papers_dev/daily_papers_landing")
-MANIFEST_KEY = "ready/2026-12-02/06-00/manifest.json"
-MANIFEST_SHA = "16393e2cb3f8683e101c11be29f1394bb79a3d841f047e288e41e44dfe6e227f"
+
 TABLE = "workspace.daily_papers_dev.daily_papers_bronze"
+
+dbutils.widgets.text("manifest_key", "")
+dbutils.widgets.text("manifest_sha256", "")
+
+MANIFEST_KEY = dbutils.widgets.get("manifest_key").strip()
+MANIFEST_SHA = dbutils.widgets.get("manifest_sha256").strip().lower()
+
+if not re.fullmatch(
+    r"ready/\d{4}-\d{2}-\d{2}/(?:06-00|12-00|21-00)/manifest\.json",
+    MANIFEST_KEY,
+):
+    raise ValueError("manifest_key is required and must identify a ready manifest")
+
+if not re.fullmatch(r"[0-9a-f]{64}", MANIFEST_SHA):
+    raise ValueError("manifest_sha256 is required and must contain 64 hexadecimal digits")
 
 def array_payloads(text):
     decoder = json.JSONDecoder()
@@ -165,3 +179,6 @@ print(json.dumps({
     "arxiv_id": json.loads(sample.payload_json).get("arxiv_id"),
     "payload_matches_raw": True,
 }))
+
+dbutils.jobs.taskValues.set(key="observation_date", value=manifest["observation_date"])
+dbutils.jobs.taskValues.set(key="observation_slot", value=manifest["observation_slot"])

@@ -1,0 +1,12 @@
+bundle:
+  name: daily-papers
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    default: true
+    mode: development
+    workspace:
+      host: https://dbc-f5985cc8-5238.cloud.databricks.com

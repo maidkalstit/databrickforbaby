@@ -1,0 +1,62 @@
+
+variables:
+  gold_code_sha:
+    description: Git commit SHA deployed by this bundle.  
+
+
+resources:
+  jobs:
+    daily_papers_dev:
+      name: daily-papers-bundle
+      max_concurrent_runs: 1
+
+      parameters:
+        - name: manifest_key
+          default: ""
+        - name: manifest_sha256
+          default: ""
+
+      tasks:
+        - task_key: bronze
+          notebook_task:
+            notebook_path: ../databricks/bronze/load_first_manifest.py
+
+        - task_key: silver_papers
+          depends_on:
+            - task_key: bronze
+          notebook_task:
+            notebook_path: ../databricks/silver/load_papers.py
+
+        - task_key: silver_stats
+          depends_on:
+            - task_key: silver_papers
+          notebook_task:
+            notebook_path: ../databricks/silver/load_stats_snapshot.py
+
+        - task_key: audit
+          depends_on:
+            - task_key: silver_stats
+          notebook_task:
+            notebook_path: ../databricks/silver/audit_silver.py
+            base_parameters:
+              mode: dev
+        
+        - task_key: stage_gold
+          depends_on:
+            - task_key: bronze
+            - task_key: audit
+          notebook_task:
+            notebook_path: ../databricks/gold/stage_gold_build.py
+            base_parameters:
+              observation_date: "{{tasks.bronze.values.observation_date}}"
+              observation_slot: "{{tasks.bronze.values.observation_slot}}"
+              gold_code_sha: "${var.gold_code_sha}"
+              job_run_id: "{{job.run_id}}"
+        
+        - task_key: publish_gold
+          depends_on:
+            - task_key: stage_gold
+          notebook_task:
+            notebook_path: ../databricks/gold/publish_gold_build.py
+            base_parameters:
+              build_id: "{{tasks.stage_gold.values.build_id}}"
