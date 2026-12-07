@@ -1,0 +1,39 @@
+resources:
+  jobs:
+    daily_papers_dispatch:
+      name: daily-papers-dispatch
+      max_concurrent_runs: 1
+      queue:
+        enabled: true
+      trigger:
+        pause_status: PAUSED
+        file_arrival:
+          url: /Volumes/workspace/daily_papers_dev/daily_papers_landing/ready/
+      tasks:
+        - task_key: discover_ready
+          notebook_task:
+            notebook_path: ../databricks/orchestration/discover_ready.py
+
+        - task_key: has_pending
+          depends_on:
+            - task_key: discover_ready
+          condition_task:
+            op: GREATER_THAN
+            left: "{{tasks.discover_ready.values.pending_count}}"
+            right: "0"
+
+        - task_key: dispatch_pending
+          depends_on:
+            - task_key: discover_ready
+            - task_key: has_pending
+              outcome: "true"
+          for_each_task:
+            inputs: "{{tasks.discover_ready.values.pending_manifests}}"
+            concurrency: 1
+            task:
+              task_key: run_pipeline
+              run_job_task:
+                job_id: ${resources.jobs.daily_papers_dev.id}
+                job_parameters:
+                  manifest_key: "{{input.manifest_key}}"
+                  manifest_sha256: "{{input.manifest_sha256}}"

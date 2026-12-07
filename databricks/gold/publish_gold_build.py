@@ -13,7 +13,7 @@ if not re.fullmatch(r"[0-9a-f]{64}", build_id):
 
 def read_active_build():
     rows = spark.sql(f"""
-        SELECT build_id, published_at
+        SELECT build_id, published_at, UNIX_MICROS(published_at) AS published_at_us
         FROM {POINTER}
         WHERE feed = 'daily_papers'
         LIMIT 2
@@ -87,6 +87,30 @@ metrics = spark.sql(f"""
 active = read_active_build()
 if active is None or active.build_id != build_id:
     raise RuntimeError(f"Gold pointer did not move to build {build_id}")
+
+
+history_metrics = spark.sql(f"""
+    MERGE INTO {SCHEMA}.gold_publications AS history
+    USING (
+        SELECT b.build_id, b.observation_date, b.observation_slot,
+               b.end_manifest_sha256,
+               TIMESTAMP_MICROS(:published_at_us) AS published_at
+        FROM {SCHEMA}.gold_builds AS b
+        WHERE b.build_id = :build_id AND b.status = 'validated'
+    ) AS published
+    ON history.build_id = published.build_id
+    WHEN NOT MATCHED THEN
+      INSERT (build_id, observation_date, observation_slot, end_manifest_sha256, published_at)
+      VALUES (published.build_id, published.observation_date, published.observation_slot,
+              published.end_manifest_sha256, published.published_at)
+""", args={
+    "build_id": active.build_id,
+    "published_at_us": active.published_at_us,
+}).collect()
+
+print("Gold publication history MERGE:", history_metrics)
+
+
 
 print("Gold publication MERGE:", metrics)
 print(f"Gold active: build_id={active.build_id}, published_at={active.published_at}")
