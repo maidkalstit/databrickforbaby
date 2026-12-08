@@ -8,12 +8,17 @@ from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 
 HUB = "https://huggingface.co"
 VIETNAM = timezone(timedelta(hours=7))
 SLOTS = ("06:00", "12:00", "21:00")
+SCHEDULES = {
+    "17 23 * * *": (23, "06:00"),
+    "17 5 * * *": (5, "12:00"),
+    "17 14 * * *": (14, "21:00"),
+}
 REPOS = {
     "metadata": "hysts-bot-data/daily-papers",
     "stats": "hysts-bot-data/daily-papers-stats",
@@ -23,6 +28,40 @@ REPOS = {
 def read_json(url):
     with urlopen(url, timeout=45) as response:
         return json.load(response)
+
+
+def scheduled_observation(cron, created_at):
+    if cron not in SCHEDULES:
+        raise ValueError(f"Unsupported ingest cron: {cron}")
+    created = datetime.fromisoformat(created_at).astimezone(timezone.utc)
+    ticks = {}
+    for expression, (hour, _) in SCHEDULES.items():
+        tick = created.replace(hour=hour, minute=17, second=0, microsecond=0)
+        ticks[expression] = tick if tick <= created else tick - timedelta(days=1)
+    scheduled = ticks[cron]
+    if scheduled != max(ticks.values()):
+        raise ValueError("Scheduled run was created after the next slot began; use workflow_dispatch")
+    return scheduled.astimezone(VIETNAM).date(), SCHEDULES[cron][1]
+
+
+def observation_target():
+    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
+        return date.fromisoformat(os.environ["OBSERVATION_DATE"]), os.environ["OBSERVATION_SLOT"]
+
+    api = os.environ["GITHUB_API_URL"]
+    repository = os.environ["GITHUB_REPOSITORY"]
+    run_id = os.environ["GITHUB_RUN_ID"]
+    request = Request(
+        f"{api}/repos/{repository}/actions/runs/{run_id}",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {os.environ['RUN_METADATA_TOKEN']}",
+        },
+    )
+    created_at = read_json(request)["created_at"]
+    day, slot = scheduled_observation(os.environ["OBSERVATION_CRON"], created_at)
+    print(f"SCHEDULE run_created_at={created_at} observation_date={day} observation_slot={slot}", flush=True)
+    return day, slot
 
 
 def select_revision(repo, cutoff):
@@ -159,7 +198,7 @@ def publish_manifest(bucket, core, checks, work):
         "run_id": os.environ["GITHUB_RUN_ID"],
         "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
         "source_checks": checks,
-        "writer": "backfill",
+        "writer": "schedule" if os.environ.get("GITHUB_EVENT_NAME") == "schedule" else "backfill",
     }
     validate_publication(audit, sources)
     day = core["observation_date"]
@@ -183,8 +222,7 @@ def publish_manifest(bucket, core, checks, work):
 
 def main():
     bucket = os.environ["RAW_BUCKET"]
-    day = date.fromisoformat(os.environ["OBSERVATION_DATE"])
-    slot = os.environ["OBSERVATION_SLOT"]
+    day, slot = observation_target()
     if slot not in SLOTS:
         raise ValueError(f"Unsupported observation slot: {slot}")
     cutoff = datetime.combine(day, time.fromisoformat(slot), VIETNAM).astimezone(timezone.utc)
