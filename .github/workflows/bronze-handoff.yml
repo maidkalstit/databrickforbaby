@@ -1,4 +1,4 @@
-name: Handoff first Daily Papers Bronze manifest
+name: Handoff Daily Papers manifest
 
 on:
   workflow_dispatch:
@@ -11,6 +11,33 @@ on:
         description: Terraform output raw_bucket_name
         required: true
         type: string
+      manifest_key:
+        description: S3 key under ready/
+        required: true
+        type: string
+        default: ready/2026-12-02/06-00/manifest.json
+      manifest_sha256:
+        description: SHA-256 of the manifest on S3
+        required: true
+        type: string
+        default: 16393e2cb3f8683e101c11be29f1394bb79a3d841f047e288e41e44dfe6e227f
+  workflow_call:
+    inputs:
+      role_arn:
+        required: true
+        type: string
+      bucket:
+        required: true
+        type: string
+      manifest_key:
+        required: true
+        type: string
+      manifest_sha256:
+        required: true
+        type: string
+    secrets:
+      DATABRICKS_TOKEN:
+        required: true
 
 permissions:
   id-token: write
@@ -29,6 +56,8 @@ jobs:
       - name: Verify and copy the manifest batch
         env:
           RAW_BUCKET: ${{ inputs.bucket }}
+          MANIFEST_KEY: ${{ inputs.manifest_key }}
+          MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
           DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
         shell: bash
@@ -39,7 +68,9 @@ jobs:
           import json
           import os
           from pathlib import Path
+          import re
           import subprocess
+          from datetime import date
           from tempfile import TemporaryDirectory
           from urllib.parse import urlsplit
 
@@ -50,8 +81,18 @@ jobs:
               raise ValueError('Check Databricks host and token in GitHub Actions')
 
           root = '/Volumes/workspace/daily_papers_dev/daily_papers_landing'
-          manifest_key = 'ready/2026-12-02/06-00/manifest.json'
-          manifest_sha = '16393e2cb3f8683e101c11be29f1394bb79a3d841f047e288e41e44dfe6e227f'
+          manifest_key = os.environ['MANIFEST_KEY'].strip()
+          manifest_sha = os.environ['MANIFEST_SHA256'].strip().lower()
+          key_parts = re.fullmatch(r'ready/(\d{4}-\d{2}-\d{2})/(06-00|12-00|21-00)/manifest\.json', manifest_key)
+          if key_parts is None or not re.fullmatch(r'[0-9a-f]{64}', manifest_sha):
+              raise ValueError('Check manifest key and SHA-256')
+          observation_day, path_slot = key_parts.groups()
+          date.fromisoformat(observation_day)
+          observation_slot = path_slot.replace('-', ':')
+          source_repos = {
+              'metadata': 'hysts-bot-data/daily-papers',
+              'stats': 'hysts-bot-data/daily-papers-stats',
+          }
 
           def download(key, target):
               subprocess.run([
@@ -107,13 +148,19 @@ jobs:
               manifest = json.loads(original)
               if manifest['bucket'] != bucket or manifest['schema_version'] != 1:
                   raise ValueError('Unexpected manifest bucket or schema version')
+              if (manifest['observation_date'], manifest['observation_slot']) != (observation_day, observation_slot):
+                  raise ValueError('Manifest day or slot differs from its S3 key')
               verified = []
-              for name in ('metadata', 'stats'):
+              for name, repo in source_repos.items():
                   source = manifest['sources'][name]
                   key = source['object_key']
+                  digest = source['sha256']
+                  if (source['repo'] != repo or not re.fullmatch(r'[0-9a-f]{64}', digest)
+                          or key != f'raw/snapshots/sha256/{digest}/data.json'):
+                      raise ValueError(f'Unexpected raw source or key: {name}')
                   raw = download(key, work / f'{name}.json')
-                  verify(raw, source['bytes'], source['sha256'], key)
-                  verified.append((key, raw, source['sha256']))
+                  verify(raw, source['bytes'], digest, key)
+                  verified.append((key, raw, digest))
 
               for key, raw, digest in verified:
                   transfer(key, raw, digest)
