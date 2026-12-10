@@ -8,21 +8,15 @@ from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
+
+from handoff_daily_papers import SOURCE_REPOS, copy_manifest, landing_manifest
 
 
 HUB = "https://huggingface.co"
 VIETNAM = timezone(timedelta(hours=7))
 SLOTS = ("06:00", "12:00", "21:00")
-SCHEDULES = {
-    "17 23 * * *": (23, "06:00"),
-    "17 5 * * *": (5, "12:00"),
-    "17 14 * * *": (14, "21:00"),
-}
-REPOS = {
-    "metadata": "hysts-bot-data/daily-papers",
-    "stats": "hysts-bot-data/daily-papers-stats",
-}
+RECOVERY_WINDOW = timedelta(hours=24)
 
 
 def read_json(url):
@@ -30,38 +24,38 @@ def read_json(url):
         return json.load(response)
 
 
-def scheduled_observation(cron, created_at):
-    if cron not in SCHEDULES:
-        raise ValueError(f"Unsupported ingest cron: {cron}")
-    created = datetime.fromisoformat(created_at).astimezone(timezone.utc)
-    ticks = {}
-    for expression, (hour, _) in SCHEDULES.items():
-        tick = created.replace(hour=hour, minute=17, second=0, microsecond=0)
-        ticks[expression] = tick if tick <= created else tick - timedelta(days=1)
-    scheduled = ticks[cron]
-    if scheduled != max(ticks.values()):
-        raise ValueError("Scheduled run was created after the next slot began; use workflow_dispatch")
-    return scheduled.astimezone(VIETNAM).date(), SCHEDULES[cron][1]
+def cutoff_at(day, slot):
+    if slot not in SLOTS:
+        raise ValueError(f"Unsupported observation slot: {slot}")
+    return datetime.combine(day, time.fromisoformat(slot), VIETNAM).astimezone(timezone.utc)
 
 
-def observation_target():
-    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
-        return date.fromisoformat(os.environ["OBSERVATION_DATE"]), os.environ["OBSERVATION_SLOT"]
+def due_observations(current):
+    today = current.astimezone(VIETNAM).date()
+    for day in (today - timedelta(days=1), today):
+        for slot in SLOTS:
+            cutoff = cutoff_at(day, slot)
+            if current - RECOVERY_WINDOW < cutoff <= current:
+                yield day, slot
 
-    api = os.environ["GITHUB_API_URL"]
-    repository = os.environ["GITHUB_REPOSITORY"]
-    run_id = os.environ["GITHUB_RUN_ID"]
-    request = Request(
-        f"{api}/repos/{repository}/actions/runs/{run_id}",
-        headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {os.environ['RUN_METADATA_TOKEN']}",
-        },
-    )
-    created_at = read_json(request)["created_at"]
-    day, slot = scheduled_observation(os.environ["OBSERVATION_CRON"], created_at)
-    print(f"SCHEDULE run_created_at={created_at} observation_date={day} observation_slot={slot}", flush=True)
-    return day, slot
+
+def manifest_key(day, slot):
+    return f"ready/{day}/{slot.replace(':', '-')}/manifest.json"
+
+
+def read_saved_manifest(bucket, key, target, allow_missing=False):
+    result = aws(bucket, "get-object", key, target)
+    if result.returncode:
+        try:
+            code = json.loads(result.stderr).get("Code")
+        except json.JSONDecodeError:
+            code = None
+        if allow_missing and code in ("NoSuchKey", "NotFound", "AccessDenied"):
+            # This role has no ListBucket. AccessDenied does not establish absence.
+            print(f"S3 manifest GET {code}: {key}; trying conditional ingest", flush=True)
+            return None
+        raise RuntimeError(f"GET {key}: {result.stderr.strip()}")
+    return target.read_bytes()
 
 
 def select_revision(repo, cutoff):
@@ -201,9 +195,7 @@ def publish_manifest(bucket, core, checks, work):
         "writer": "schedule" if os.environ.get("GITHUB_EVENT_NAME") == "schedule" else "backfill",
     }
     validate_publication(audit, sources)
-    day = core["observation_date"]
-    slot = core["observation_slot"].replace(":", "-")
-    key = f"ready/{day}/{slot}/manifest.json"
+    key = manifest_key(core["observation_date"], core["observation_slot"])
 
     candidate = work / "candidate.json"
     payload = encode({**core, "publication": audit})
@@ -217,22 +209,19 @@ def publish_manifest(bucket, core, checks, work):
     validate_publication(document.pop("publication"), sources)
     if document != core or (action == "created" and saved_bytes != payload):
         raise ValueError(f"Manifest conflict at {key}")
-    return action, key, hashlib.sha256(saved_bytes).hexdigest(), utc_time(metadata["LastModified"])
+    digest = hashlib.sha256(saved_bytes).hexdigest()
+    return action, key, digest, utc_time(metadata["LastModified"]), saved_bytes
 
 
-def main():
-    bucket = os.environ["RAW_BUCKET"]
-    day, slot = observation_target()
-    if slot not in SLOTS:
-        raise ValueError(f"Unsupported observation slot: {slot}")
-    cutoff = datetime.combine(day, time.fromisoformat(slot), VIETNAM).astimezone(timezone.utc)
+def ingest_observation(bucket, day, slot):
+    cutoff = cutoff_at(day, slot)
     if cutoff > datetime.now(timezone.utc):
         raise ValueError("Observation cutoff is in the future")
 
     with TemporaryDirectory(prefix="daily-papers-ingest-") as directory:
         work = Path(directory)
         sources, checks = {}, {}
-        for name, repo in REPOS.items():
+        for name, repo in SOURCE_REPOS.items():
             raw = work / f"{name}.source.json"
             sources[name] = fetch_source(repo, cutoff, raw)
             checks[name] = store_source(bucket, name, sources[name], raw, work)
@@ -245,14 +234,52 @@ def main():
             "manifest_id": "/".join((day.isoformat(), slot, *(source["source_sha"] for source in sources.values()))),
             "sources": sources,
         }
-        action, key, digest, ready_at = publish_manifest(bucket, core, checks, work)
-
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-        output.write(f"manifest_key={key}\nmanifest_sha256={digest}\n")
+        action, key, digest, ready_at, original = publish_manifest(bucket, core, checks, work)
     summary = f"READY {action} {key} SHA-256 {digest} cutoff_at={core['cutoff_at']} ready_at={ready_at}"
     print(summary, flush=True)
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as output:
         output.write(f"{summary}\n")
+
+    return key, digest, original
+
+
+def reconcile(bucket, current):
+    with TemporaryDirectory(prefix="daily-papers-reconcile-") as directory:
+        target = Path(directory) / "manifest.json"
+        for day, slot in due_observations(current):
+            key = manifest_key(day, slot)
+            landed = landing_manifest(key)
+            saved = read_saved_manifest(bucket, key, target, allow_missing=landed is None)
+            if landed is not None:
+                if landed != saved:
+                    raise ValueError(f"S3 and Databricks manifest differ: {key}")
+                print(f"HANDOFF_PRESENT {key} sha256={hashlib.sha256(saved).hexdigest()}", flush=True)
+                continue
+
+            if saved is None:
+                _, digest, saved = ingest_observation(bucket, day, slot)
+            else:
+                document = json.loads(saved)
+                validate_publication(document["publication"], SOURCE_REPOS)
+                if document["cutoff_at"] != utc_time(cutoff_at(day, slot).isoformat()):
+                    raise ValueError(f"Unexpected cutoff: {key}")
+                digest = hashlib.sha256(saved).hexdigest()
+                print(f"READY reused {key} SHA-256 {digest}", flush=True)
+            copy_manifest(bucket, key, saved, digest)
+
+
+def main():
+    bucket = os.environ["RAW_BUCKET"].strip()
+    if not bucket:
+        raise ValueError("Set the raw bucket before ingest")
+    if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+        reconcile(bucket, datetime.now(timezone.utc))
+        return
+
+    day = date.fromisoformat(os.environ["OBSERVATION_DATE"])
+    key, digest, _ = ingest_observation(bucket, day, os.environ["OBSERVATION_SLOT"])
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        output.write(f"manifest_key={key}\nmanifest_sha256={digest}\n")
 
 
 if __name__ == "__main__":
