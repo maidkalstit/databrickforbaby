@@ -1,4 +1,28 @@
-# Local environment files and Databricks credentials
+# Local files and private review notes
+/secret.txt
+/end
+/TECHNICAL_AUDIT_REPORT.md
+.databricks/
+.aws/
+
+# Terraform working files, state and private inputs
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+.terraformrc
+terraform.rc
+crash.log
+crash.*.log
+
+# Python local environment and caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Credentials and environment variables
 .env
 .env.*
 !.env.example
